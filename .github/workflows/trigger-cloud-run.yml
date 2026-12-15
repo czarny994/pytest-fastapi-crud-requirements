@@ -1,16 +1,17 @@
-name: Trigger AIGate Cloud Run on Main
+name: Trigger Requirements Coverage Pipeline on Main
 
 on:
   push:
     branches:
       - main
+    paths:
+      - 'specs/**'
 
 permissions:
-  contents: read
-  id-token: write
+  id-token: write # Wymagane wyłącznie do wygenerowania tokenu OIDC dla GCP
 
 jobs:
-  invoke-cloud-run:
+  notify-gateway:
     runs-on: ubuntu-latest
     env:
       SERVICE_URL: https://gateway-test-1019488504101.us-central1.run.app
@@ -18,11 +19,6 @@ jobs:
       SERVICE_ACCOUNT: githubaction@architect-512415.iam.gserviceaccount.com
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 2
-
       - name: Authenticate to Google Cloud via WIF
         id: auth
         uses: google-github-actions/auth@v3
@@ -32,10 +28,33 @@ jobs:
           token_format: 'id_token'
           id_token_audience: ${{ env.SERVICE_URL }}
 
-      - name: Call Cloud Run Service
+      - name: Send Webhook Event to Requirements Coverage Gateway
+        env:
+          CODE_REPO: ${{ vars.CODE_REPO }}
+          TESTS_REPO: ${{ vars.TESTS_REPO }}
+          REQUIREMENTS_REPO: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+          BRANCH: ${{ github.ref_name }}
+          AUTHOR: ${{ github.actor }}
+          ID_TOKEN: ${{ steps.auth.outputs.id_token }}
         run: |
-          # Wyciągnięcie zmian z ostatniego commita (opcjonalnie jako payload)
-          DIFF=$(git diff HEAD~1 HEAD | jq -Rs .)
+          if [[ -z "$CODE_REPO" || -z "$TESTS_REPO" ]]; then
+            echo "::error::Set the CODE_REPO and TESTS_REPO repository variables."
+            exit 1
+          fi
 
-          curl -f -i -X GET "${{ env.SERVICE_URL }}/health" \
-            -H "Authorization: Bearer ${{ steps.auth.outputs.id_token }}"
+          payload="$(jq -cn \
+            --arg code_repo "$CODE_REPO" \
+            --arg tests_repo "$TESTS_REPO" \
+            --arg requirements_repo "$REQUIREMENTS_REPO" \
+            --arg commit_sha "$COMMIT_SHA" \
+            --arg before_sha "$BEFORE_SHA" \
+            --arg branch "$BRANCH" \
+            --arg author "$AUTHOR" \
+            '{event_type:"requirements_push", code_repo:$code_repo, tests_repo:$tests_repo, requirements_repo:$requirements_repo, commit_sha:$commit_sha, before_sha:$before_sha, branch:$branch, author:$author}')"
+
+          curl -f -i -X POST "$SERVICE_URL/v1/events/requirements-updated" \
+            -H "Authorization: Bearer $ID_TOKEN" \
+            -H "Content-Type: application/json" \
+            -d "$payload"
