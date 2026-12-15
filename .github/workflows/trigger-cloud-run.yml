@@ -1,0 +1,41 @@
+name: Trigger AIGate Cloud Run on Main
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  invoke-cloud-run:
+    runs-on: ubuntu-latest
+    env:
+      SERVICE_URL: https://gateway-test-1019488504101.us-central1.run.app
+      WIF_PROVIDER: projects/1019488504101/locations/global/workloadIdentityPools/github/providers/github
+      SERVICE_ACCOUNT: githubaction@architect-512415.iam.gserviceaccount.com
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - name: Authenticate to Google Cloud via WIF
+        id: auth
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.SERVICE_ACCOUNT }}
+          token_format: 'id_token'
+          id_token_audience: ${{ env.SERVICE_URL }}
+
+      - name: Call Cloud Run Service
+        run: |
+          # Wyciągnięcie zmian z ostatniego commita (opcjonalnie jako payload)
+          DIFF=$(git diff HEAD~1 HEAD | jq -Rs .)
+
+          curl -f -i -X GET "${{ env.SERVICE_URL }}/health" \
+            -H "Authorization: Bearer ${{ steps.auth.outputs.id_token }}"
