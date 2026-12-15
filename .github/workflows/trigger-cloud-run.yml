@@ -4,8 +4,6 @@ on:
   push:
     branches:
       - main
-    paths:
-      - 'specs/**'
 
 permissions:
   id-token: write # Wymagane wyłącznie do wygenerowania tokenu OIDC dla GCP
